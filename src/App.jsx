@@ -6,6 +6,8 @@ import LoginPage from './components/auth/LoginPage';
 import RegisterPage from './components/auth/RegisterPage';
 import ReviewPage from './components/review/ReviewPage';
 import AdminManagementPage from './components/admin/AdminManagementPage';
+import ProfilePage from './components/profile/ProfilePage';
+import SupportPage from './components/support/SupportPage';
 
 function App() {
   return (
@@ -18,6 +20,8 @@ function App() {
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/reviews" element={<ReviewPage />} />
         <Route path="/admin" element={<AdminManagementPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
+        <Route path="/support" element={<SupportPage />} />
       </Routes>
     </div>
   );
