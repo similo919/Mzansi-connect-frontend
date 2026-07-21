@@ -2,14 +2,18 @@ import React from 'react';
 
 function LoginPage() {
   return (
-    <div>
-      <h2>Login Page</h2>
-      <form>
-        <input type="text" placeholder="Username" />
-        <input type="password" placeholder="Password" />
-        <button type="submit">Login</button>
-      </form>
+    <div className="card">
+      <h2>Login</h2>
+      <input type="text" placeholder="Username" />
+      <input type="password" placeholder="Password" />
+      <button>Login</button>
+      
+      <div className="card-footer">
+        <a href="/forgot-password">Forgot password?</a>
+        <p>Don't have an account? <a href="/register">Sign up</a></p>
+      </div>
     </div>
   );
 }
+
 export default LoginPage;

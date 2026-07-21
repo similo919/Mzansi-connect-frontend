@@ -1,20 +1,18 @@
-import React from 'react';
-
 function AdminManagementPage() {
   return (
-    <div>
-      <h1>Admin Dashboard</h1>
-      <section>
-        <h3>Manage Taxi Ranks</h3>
-        <button>Add New Rank</button>
+    <div style={{ padding: '40px' }}>
+      <h1>Admin Management</h1>
+      <section style={{ marginBottom: '30px' }}>
+        <h3>User Management</h3>
+        <p>View, edit, or remove registered users from the system.</p>
+      </section>
+      <section style={{ marginBottom: '30px' }}>
+        <h3>Route Analytics</h3>
+        <p>Monitor popular routes and taxi rank activity.</p>
       </section>
       <section>
-        <h3>Manage Routes</h3>
-        <button>Create New Route</button>
-      </section>
-      <section>
-        <h3>Manage Fares</h3>
-        <button>Update Fares</button>
+        <h3>System Settings</h3>
+        <p>Adjust fare calculations and platform configurations.</p>
       </section>
     </div>
   );
