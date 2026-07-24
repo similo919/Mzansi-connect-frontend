@@ -1,19 +1,27 @@
-import { Outlet } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { Outlet, useNavigate } from 'react-router-dom';
+import NavBar from './NavBar';
 
-const MainLayout = () => {
+export default function MainLayout() {
+  const navigate = useNavigate();
+  const userRole = localStorage.getItem('userRole');
+
+  useEffect(() => {
+    if (!userRole) {
+      navigate('/login', { replace: true });
+    }
+  }, [userRole, navigate]);
+
+  if (!userRole) {
+    return null;
+  }
+
   return (
     <div>
-      <nav>
-        {/* Your Navbar code goes here */}
-        <h1>Mzansi Connect</h1>
-      </nav>
-      
+      <NavBar />
       <main>
-        {/* This Outlet is where your Dashboard, Admin, etc., will load */}
         <Outlet />
       </main>
     </div>
   );
-};
-
-export default MainLayout;
+}

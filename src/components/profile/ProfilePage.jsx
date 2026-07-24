@@ -8,16 +8,26 @@ export default function ProfilePage() {
   const [reviews, setReviews] = useState([]);
 
   useEffect(() => {
+    // Attempt to fetch from backend API
     axios.get('/api/users/profile')
       .then(response => {
         if (response.data) {
           if (response.data.user) setUser(response.data.user);
-          if (response.data.savedRoutes) setSavedRoutes(response.data.savedRoutes);
+          if (response.data.savedRoutes && response.data.savedRoutes.length > 0) {
+            setSavedRoutes(response.data.savedRoutes);
+          } else {
+            // Fallback to localStorage if API returns empty saved routes
+            const localRoutes = JSON.parse(localStorage.getItem('savedRoutes')) || [];
+            setSavedRoutes(localRoutes);
+          }
           if (response.data.reviews) setReviews(response.data.reviews);
         }
       })
       .catch(error => {
-        console.error("Error fetching profile data, keeping fallback state:", error);
+        console.warn("API profile fetch failed, loading from localStorage fallback:", error);
+        // Fallback gracefully to localStorage when backend isn't running or endpoint fails
+        const localRoutes = JSON.parse(localStorage.getItem('savedRoutes')) || [];
+        setSavedRoutes(localRoutes);
       });
   }, []);
 
@@ -45,7 +55,12 @@ export default function ProfilePage() {
           ) : (
             <ul style={{ listStyleType: 'none', padding: 0 }}>
               {savedRoutes.map((route, index) => (
-                <li key={index} style={{ borderBottom: '1px solid #e5e7eb', padding: '8px 0', color: '#374151' }}>{route.name}</li>
+                <li key={index} style={{ borderBottom: '1px solid #e5e7eb', padding: '12px 0', color: '#374151', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <strong>{route.name}</strong>
+                    <div style={{ fontSize: '13px', color: '#6b7280' }}>{route.details} • Fare: {route.fare} • {route.time}</div>
+                  </div>
+                </li>
               ))}
             </ul>
           )}

@@ -1,7 +1,22 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import bgImage from '../../assets/EzEvog9W8AEOGqH.jpg';
 
 function TaxiSearchPage() {
+  const [departure, setDeparture] = useState('');
+  const [destination, setDestination] = useState('');
+  const navigate = useNavigate();
+
+  const handleSearch = () => {
+    if (!departure || departure.includes('Select') || !destination || destination.includes('Select')) {
+      alert('Please select both a departure and destination!');
+      return;
+    }
+    
+    // Updated to use the nested protected /app/routes path
+    navigate('/app/routes', { state: { departure, destination } });
+  };
+
   return (
     <div style={{ 
       padding: '50px', 
@@ -17,19 +32,30 @@ function TaxiSearchPage() {
         <p style={{ color: '#666', marginBottom: '20px' }}>Find your affordable route today.</p>
         
         <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-          <select style={{ padding: '12px', borderRadius: '8px', border: '1px solid #ccc', background: '#fff' }}>
-            <option>Select Departure (From)</option>
-            <option value="boksburg">Boksburg</option>
-            <option value="johannesburg">Johannesburg</option>
+          <select 
+            value={departure} 
+            onChange={(e) => setDeparture(e.target.value)}
+            style={{ padding: '12px', borderRadius: '8px', border: '1px solid #ccc', background: '#fff' }}
+          >
+            <option value="">Select Departure (From)</option>
+            <option value="Boksburg">Boksburg</option>
+            <option value="Johannesburg">Johannesburg</option>
           </select>
           
-          <select style={{ padding: '12px', borderRadius: '8px', border: '1px solid #ccc', background: '#fff' }}>
-            <option>Select Destination (To)</option>
-            <option value="johannesburg">Johannesburg</option>
-            <option value="boksburg">Boksburg</option>
+          <select 
+            value={destination} 
+            onChange={(e) => setDestination(e.target.value)}
+            style={{ padding: '12px', borderRadius: '8px', border: '1px solid #ccc', background: '#fff' }}
+          >
+            <option value="">Select Destination (To)</option>
+            <option value="Johannesburg">Johannesburg</option>
+            <option value="Boksburg">Boksburg</option>
           </select>
           
-          <button style={{ padding: '12px', backgroundColor: '#FFD15C', color: '#1a1a1a', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}>
+          <button 
+            onClick={handleSearch}
+            style={{ padding: '12px', backgroundColor: '#FFD15C', color: '#1a1a1a', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold' }}
+          >
             Find Route
           </button>
         </div>
@@ -37,4 +63,5 @@ function TaxiSearchPage() {
     </div>
   );
 }
+
 export default TaxiSearchPage;
