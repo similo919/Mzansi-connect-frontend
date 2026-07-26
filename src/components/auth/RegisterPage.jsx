@@ -1,25 +1,72 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { registerUser } from '../../api/authApi';
 import bgImage from '../../assets/EzEvog9W8AEOGqH.jpg';
 
+const passwordRules = [
+  { test: (value) => value.length >= 8, label: 'At least 8 characters' },
+  { test: (value) => value.length <= 72, label: 'No more than 72 characters' },
+  { test: (value) => /[A-Z]/.test(value), label: 'One uppercase letter' },
+  { test: (value) => /[a-z]/.test(value), label: 'One lowercase letter' },
+  { test: (value) => /\d/.test(value), label: 'One number' },
+];
+
+function validatePassword(password) {
+  return passwordRules.filter((rule) => !rule.test(password)).map((rule) => rule.label);
+}
+
 export default function RegisterPage() {
-  const [formData, setFormData] = useState({ username: '', email: '', password: '' });
+  const [formData, setFormData] = useState({
+    firstName: '',
+    lastName: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
+  });
   const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
 
-  const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+  const handleChange = (event) => {
+    setFormData({ ...formData, [event.target.name]: event.target.value });
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    console.log('Registration submitted:', formData);
-    
-    // Set authentication flags for protected layout access
-    localStorage.setItem('isAuthenticated', 'true');
-    localStorage.setItem('userRole', 'user');
-    
-    navigate('/app/search'); // Directs newly registered user inside the protected app layout
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setError('');
+
+    const passwordErrors = validatePassword(formData.password);
+    if (passwordErrors.length) {
+      setError(`Password must include: ${passwordErrors.join(', ')}.`);
+      return;
+    }
+
+    if (formData.password !== formData.confirmPassword) {
+      setError('Password and confirm password must match.');
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      await registerUser({
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        email: formData.email.trim().toLowerCase(),
+        password: formData.password,
+        confirmPassword: formData.confirmPassword,
+      });
+
+      navigate('/login', {
+        replace: true,
+        state: { message: 'Registration successful. Please sign in.' },
+      });
+    } catch (registrationError) {
+      setError(registrationError.message || 'Registration failed.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -29,20 +76,36 @@ export default function RegisterPage() {
           <div style={styles.brandTop}>Mzansi Connect</div>
           <div style={styles.headerBox}>
             <h2 style={styles.title}>Create an account</h2>
-            <p style={styles.subtitle}>Join the commuter network and start exploring routes</p>
+            <p style={styles.subtitle}>Your account will be created with standard user access</p>
           </div>
 
+          {error && <div style={styles.error}>{error}</div>}
+
           <form onSubmit={handleSubmit} style={styles.form}>
-            <div style={styles.inputGroup}>
-              <label style={styles.label}>Username</label>
-              <input
-                type="text"
-                name="username"
-                value={formData.username}
-                onChange={handleChange}
-                style={styles.input}
-                required
-              />
+            <div style={styles.nameGrid}>
+              <div style={styles.inputGroup}>
+                <label style={styles.label}>First name</label>
+                <input
+                  type="text"
+                  name="firstName"
+                  value={formData.firstName}
+                  onChange={handleChange}
+                  style={styles.input}
+                  required
+                />
+              </div>
+
+              <div style={styles.inputGroup}>
+                <label style={styles.label}>Last name</label>
+                <input
+                  type="text"
+                  name="lastName"
+                  value={formData.lastName}
+                  onChange={handleChange}
+                  style={styles.input}
+                  required
+                />
+              </div>
             </div>
 
             <div style={styles.inputGroup}>
@@ -75,23 +138,27 @@ export default function RegisterPage() {
                     style={styles.toggleBtn}
                     title={showPassword ? 'Hide password' : 'Show password'}
                   >
-                    {showPassword ? (
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-                        <line x1="1" y1="1" x2="23" y2="23"></line>
-                      </svg>
-                    ) : (
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                        <circle cx="12" cy="12" r="3"></circle>
-                      </svg>
-                    )}
+                    {showPassword ? 'Hide' : 'Show'}
                   </button>
                 )}
               </div>
             </div>
 
-            <button type="submit" style={styles.submitBtn}>Sign up</button>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Confirm password</label>
+              <input
+                type={showPassword ? 'text' : 'password'}
+                name="confirmPassword"
+                value={formData.confirmPassword}
+                onChange={handleChange}
+                style={styles.input}
+                required
+              />
+            </div>
+
+            <button type="submit" disabled={submitting} style={styles.submitBtn}>
+              {submitting ? 'Creating account...' : 'Sign up'}
+            </button>
           </form>
 
           <div style={styles.footerText}>
@@ -102,7 +169,7 @@ export default function RegisterPage() {
         <div style={styles.rightSection}>
           <div style={styles.imageOverlayContent}>
             <h3 style={styles.imageTitle}>Navigating Mzansi Together</h3>
-            <p style={styles.imageSubtitle}>Access your transit routes, reviews, and commuter network.</p>
+            <p style={styles.imageSubtitle}>Create an account to save routes and submit verified community feedback.</p>
           </div>
         </div>
       </div>
@@ -157,9 +224,22 @@ const styles = {
     fontSize: '0.9rem',
     color: '#666',
   },
+  error: {
+    background: '#fee2e2',
+    color: '#991b1b',
+    borderRadius: '8px',
+    padding: '10px',
+    marginBottom: '14px',
+    fontSize: '0.85rem',
+  },
   form: {
     display: 'flex',
     flexDirection: 'column',
+    gap: '14px',
+  },
+  nameGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
     gap: '14px',
   },
   inputGroup: {
@@ -179,7 +259,6 @@ const styles = {
     background: '#f8fafc',
     fontSize: '0.95rem',
     outline: 'none',
-    transition: 'all 0.2s',
   },
   passwordContainer: {
     position: 'relative',
@@ -188,25 +267,24 @@ const styles = {
   },
   passwordInput: {
     width: '100%',
-    padding: '12px 45px 12px 16px',
+    padding: '12px 70px 12px 16px',
     borderRadius: '12px',
     border: '1px solid #e1e4e8',
     background: '#f8fafc',
     fontSize: '0.95rem',
     outline: 'none',
-    transition: 'all 0.2s',
   },
   toggleBtn: {
     position: 'absolute',
-    right: '12px',
+    right: '10px',
+    width: 'auto',
+    margin: 0,
     background: 'transparent',
     border: 'none',
-    color: '#666',
+    color: '#444',
     cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
     padding: '4px',
+    fontWeight: '600',
   },
   submitBtn: {
     marginTop: '10px',
@@ -219,7 +297,6 @@ const styles = {
     fontWeight: '700',
     cursor: 'pointer',
     boxShadow: '0 4px 12px rgba(255, 209, 92, 0.4)',
-    transition: 'transform 0.1s ease',
   },
   footerText: {
     marginTop: '15px',

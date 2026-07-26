@@ -1,29 +1,41 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { getCurrentUser, loginUser } from '../../api/authApi';
+import { setAuthSession } from '../../auth/session';
 import bgImage from '../../assets/EzEvog9W8AEOGqH.jpg';
 
 export default function LoginPage() {
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
 
-  const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+  const handleChange = (event) => {
+    setFormData({ ...formData, [event.target.name]: event.target.value });
   };
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    
-    // Set authentication flag for protected layout access
-    localStorage.setItem('isAuthenticated', 'true');
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setError('');
+    setSubmitting(true);
 
-    if (formData.email === 'admin@mzansiconnect.com' && formData.password === 'Admin123!') {
-      localStorage.setItem('userRole', 'admin');
-      navigate('/admin');
-    } else {
-      localStorage.setItem('userRole', 'user');
-      console.log('Login submitted:', formData);
-      navigate('/app/'); // Directs user inside the protected app layout
+    try {
+      await loginUser(formData.email.trim().toLowerCase(), formData.password);
+      const user = await getCurrentUser();
+      const roles = user?.roles || [];
+
+      setAuthSession({
+        token: localStorage.getItem('accessToken'),
+        roles,
+        user,
+      });
+
+      navigate(roles.includes('ROLE_ADMIN') ? '/admin' : '/app', { replace: true });
+    } catch (loginError) {
+      setError(loginError.message || 'Login failed.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -34,8 +46,10 @@ export default function LoginPage() {
           <div style={styles.brandTop}>Mzansi Connect</div>
           <div style={styles.headerBox}>
             <h2 style={styles.title}>Welcome back</h2>
-            <p style={styles.subtitle}>Please enter your details to sign in</p>
+            <p style={styles.subtitle}>Sign in with your Mzansi Connect account</p>
           </div>
+
+          {error && <div style={styles.error}>{error}</div>}
 
           <form onSubmit={handleSubmit} style={styles.form}>
             <div style={styles.inputGroup}>
@@ -68,23 +82,15 @@ export default function LoginPage() {
                     style={styles.toggleBtn}
                     title={showPassword ? 'Hide password' : 'Show password'}
                   >
-                    {showPassword ? (
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-                        <line x1="1" y1="1" x2="23" y2="23"></line>
-                      </svg>
-                    ) : (
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                        <circle cx="12" cy="12" r="3"></circle>
-                      </svg>
-                    )}
+                    {showPassword ? 'Hide' : 'Show'}
                   </button>
                 )}
               </div>
             </div>
 
-            <button type="submit" style={styles.submitBtn}>Sign in</button>
+            <button type="submit" disabled={submitting} style={styles.submitBtn}>
+              {submitting ? 'Signing in...' : 'Sign in'}
+            </button>
           </form>
 
           <div style={styles.footerText}>
@@ -95,7 +101,7 @@ export default function LoginPage() {
         <div style={styles.rightSection}>
           <div style={styles.imageOverlayContent}>
             <h3 style={styles.imageTitle}>Navigating Mzansi Together</h3>
-            <p style={styles.imageSubtitle}>Access your transit routes, reviews, and commuter network.</p>
+            <p style={styles.imageSubtitle}>Access transit routes, fares, reviews, and commuter support.</p>
           </div>
         </div>
       </div>
@@ -150,6 +156,14 @@ const styles = {
     fontSize: '0.9rem',
     color: '#666',
   },
+  error: {
+    background: '#fee2e2',
+    color: '#991b1b',
+    borderRadius: '8px',
+    padding: '10px',
+    marginBottom: '14px',
+    fontSize: '0.85rem',
+  },
   form: {
     display: 'flex',
     flexDirection: 'column',
@@ -172,7 +186,6 @@ const styles = {
     background: '#f8fafc',
     fontSize: '0.95rem',
     outline: 'none',
-    transition: 'all 0.2s',
   },
   passwordContainer: {
     position: 'relative',
@@ -181,25 +194,24 @@ const styles = {
   },
   passwordInput: {
     width: '100%',
-    padding: '12px 45px 12px 16px',
+    padding: '12px 70px 12px 16px',
     borderRadius: '12px',
     border: '1px solid #e1e4e8',
     background: '#f8fafc',
     fontSize: '0.95rem',
     outline: 'none',
-    transition: 'all 0.2s',
   },
   toggleBtn: {
     position: 'absolute',
-    right: '12px',
+    right: '10px',
+    width: 'auto',
+    margin: 0,
     background: 'transparent',
     border: 'none',
-    color: '#666',
+    color: '#444',
     cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
     padding: '4px',
+    fontWeight: '600',
   },
   submitBtn: {
     marginTop: '10px',
@@ -212,7 +224,7 @@ const styles = {
     fontWeight: '700',
     cursor: 'pointer',
     boxShadow: '0 4px 12px rgba(255, 209, 92, 0.4)',
-    transition: 'transform 0.1s ease',
+    opacity: 1,
   },
   footerText: {
     marginTop: '20px',

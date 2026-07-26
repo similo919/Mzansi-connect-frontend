@@ -1,18 +1,19 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { Outlet, useNavigate } from 'react-router-dom';
+import { isAuthenticated } from '../../auth/session';
 import NavBar from './NavBar';
 
 export default function MainLayout() {
   const navigate = useNavigate();
-  const userRole = localStorage.getItem('userRole');
+  const authenticated = isAuthenticated();
 
   useEffect(() => {
-    if (!userRole) {
+    if (!authenticated) {
       navigate('/login', { replace: true });
     }
-  }, [userRole, navigate]);
+  }, [authenticated, navigate]);
 
-  if (!userRole) {
+  if (!authenticated) {
     return null;
   }
 

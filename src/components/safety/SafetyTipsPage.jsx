@@ -1,4 +1,3 @@
-import React from 'react';
 import bgImage from '../../assets/EzEvog9W8AEOGqH.jpg';
 
 export default function SafetyTipsPage() {

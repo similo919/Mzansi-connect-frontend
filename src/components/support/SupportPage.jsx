@@ -1,131 +1,173 @@
-import React, { useState } from 'react';
+import { useEffect, useState } from 'react';
+import api from '../../api/client';
+import { collectionFromResponse } from '../../utils/routeDisplay';
 import bgImage from '../../assets/EzEvog9W8AEOGqH.jpg';
 
-export default function SupportPage() {
-  const [ticketData, setTicketData] = useState({ issueType: 'Fare Dispute', description: '' });
-  const [routeData, setRouteData] = useState({ departure: '', destination: '', taxiRank: '', estimatedFare: '' });
-  
-  const [ticketSubmitted, setTicketSubmitted] = useState(false);
-  const [routeSubmitted, setRouteSubmitted] = useState(false);
+const issueTypes = [
+  'FARE_DISPUTE',
+  'INCORRECT_ROUTE',
+  'INCORRECT_TAXI_RANK',
+  'SAFETY_CONCERN',
+  'ACCOUNT_PROBLEM',
+  'TECHNICAL_PROBLEM',
+  'OTHER',
+];
 
-  const handleTicketSubmit = (e) => {
-    e.preventDefault();
-    console.log('Support Ticket Submitted:', ticketData);
-    setTicketSubmitted(true);
-    setTicketData({ issueType: 'Fare Dispute', description: '' });
-    setTimeout(() => setTicketSubmitted(false), 4000);
+function humanize(value) {
+  return String(value || '').replace(/_/g, ' ').toLowerCase().replace(/^\w/, (char) => char.toUpperCase());
+}
+
+export default function SupportPage() {
+  const [ticketData, setTicketData] = useState({
+    issueType: 'FARE_DISPUTE',
+    subject: '',
+    description: '',
+  });
+  const [tickets, setTickets] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [success, setSuccess] = useState('');
+  const [error, setError] = useState('');
+
+  const loadTickets = async ({ showLoading = true } = {}) => {
+    if (showLoading) setLoading(true);
+    setError('');
+
+    try {
+      const response = await api.get('/support-tickets/me');
+      setTickets(collectionFromResponse(response.data));
+    } catch (ticketsError) {
+      setError(ticketsError.response?.data?.message || 'Could not load your support tickets.');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleRouteSubmit = (e) => {
-    e.preventDefault();
-    console.log('New Route Suggestion Submitted for Admin Approval:', routeData);
-    
-    // Save to local storage mock for admin dashboard handling
-    const existingRoutes = JSON.parse(localStorage.getItem('suggestedRoutes') || '[]');
-    localStorage.setItem('suggestedRoutes', JSON.stringify([...existingRoutes, routeData]));
+  useEffect(() => {
+    let active = true;
 
-    setRouteSubmitted(true);
-    setRouteData({ departure: '', destination: '', taxiRank: '', estimatedFare: '' });
-    setTimeout(() => setRouteSubmitted(false), 4000);
+    async function fetchTickets() {
+      try {
+        const response = await api.get('/support-tickets/me');
+        if (active) {
+          setTickets(collectionFromResponse(response.data));
+        }
+      } catch (ticketsError) {
+        if (active) {
+          setError(ticketsError.response?.data?.message || 'Could not load your support tickets.');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    fetchTickets();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleTicketSubmit = async (event) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setSuccess('');
+    setError('');
+
+    try {
+      await api.post('/support-tickets', {
+        issueType: ticketData.issueType,
+        subject: ticketData.subject.trim(),
+        description: ticketData.description.trim(),
+      });
+      setTicketData({ issueType: 'FARE_DISPUTE', subject: '', description: '' });
+      setSuccess('Support ticket submitted successfully.');
+      await loadTickets();
+    } catch (submitError) {
+      if (submitError.response?.status === 403) {
+        setError('You are not authorized to create a support ticket.');
+      } else {
+        setError(submitError.response?.data?.message || 'Could not submit support ticket.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
     <div style={styles.outerContainer}>
       <div style={styles.wrapper}>
-        
-        {/* Support Ticket Section */}
-        <div style={styles.card}>
+        <section style={styles.card}>
           <h2 style={styles.title}>Contact & Support</h2>
-          {ticketSubmitted && <div style={styles.successMsg}>Support ticket submitted successfully!</div>}
+          <p style={styles.subtitle}>Create a ticket for fare, route, safety, account, or technical problems.</p>
+
+          {success && <div style={styles.successMsg}>{success}</div>}
+          {error && <div style={styles.errorMsg}>{error}</div>}
+
           <form onSubmit={handleTicketSubmit} style={styles.form}>
             <div style={styles.inputGroup}>
-              <label style={styles.label}>Issue Type</label>
+              <label style={styles.label}>Issue type</label>
               <select
                 value={ticketData.issueType}
-                onChange={(e) => setTicketData({ ...ticketData, issueType: e.target.value })}
+                onChange={(event) => setTicketData({ ...ticketData, issueType: event.target.value })}
                 style={styles.input}
               >
-                <option value="Fare Dispute">Fare Dispute</option>
-                <option value="Driver Conduct">Driver Conduct</option>
-                <option value="App Bug">App Bug / Technical Issue</option>
-                <option value="Other">Other</option>
+                {issueTypes.map((type) => (
+                  <option key={type} value={type}>{humanize(type)}</option>
+                ))}
               </select>
             </div>
 
             <div style={styles.inputGroup}>
-              <label style={styles.label}>Describe Your Issue</label>
+              <label style={styles.label}>Subject</label>
+              <input
+                type="text"
+                placeholder="Briefly describe the issue"
+                value={ticketData.subject}
+                onChange={(event) => setTicketData({ ...ticketData, subject: event.target.value })}
+                style={styles.input}
+                required
+              />
+            </div>
+
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Description</label>
               <textarea
-                rows="4"
-                placeholder="Provide details about your dispute or problem..."
+                rows="5"
+                placeholder="Provide details that can help support investigate."
                 value={ticketData.description}
-                onChange={(e) => setTicketData({ ...ticketData, description: e.target.value })}
+                onChange={(event) => setTicketData({ ...ticketData, description: event.target.value })}
                 style={styles.textarea}
                 required
               />
             </div>
 
-            <button type="submit" style={styles.submitBtn}>Submit Ticket</button>
+            <button type="submit" disabled={submitting} style={styles.submitBtn}>
+              {submitting ? 'Submitting...' : 'Submit ticket'}
+            </button>
           </form>
-        </div>
+        </section>
 
-        {/* Suggest a New Route Section */}
-        <div style={styles.card}>
-          <h2 style={styles.title}>Suggest a New Route</h2>
-          <p style={styles.subtitle}>Missing a taxi route? Submit it here for admin review and addition.</p>
-          {routeSubmitted && <div style={styles.successMsg}>Route suggestion submitted to admin successfully!</div>}
-          <form onSubmit={handleRouteSubmit} style={styles.form}>
-            <div style={styles.inputGroup}>
-              <label style={styles.label}>Departure Point</label>
-              <input
-                type="text"
-                placeholder="e.g. Boksburg Taxi Rank"
-                value={routeData.departure}
-                onChange={(e) => setRouteData({ ...routeData, departure: e.target.value })}
-                style={styles.input}
-                required
-              />
-            </div>
-
-            <div style={styles.inputGroup}>
-              <label style={styles.label}>Destination</label>
-              <input
-                type="text"
-                placeholder="e.g. Germiston Station"
-                value={routeData.destination}
-                onChange={(e) => setRouteData({ ...routeData, destination: e.target.value })}
-                style={styles.input}
-                required
-              />
-            </div>
-
-            <div style={styles.inputGroup}>
-              <label style={styles.label}>Main Taxi Rank</label>
-              <input
-                type="text"
-                placeholder="e.g. MTN Rank, Johannesburg"
-                value={routeData.taxiRank}
-                onChange={(e) => setRouteData({ ...routeData, taxiRank: e.target.value })}
-                style={styles.input}
-                required
-              />
-            </div>
-
-            <div style={styles.inputGroup}>
-              <label style={styles.label}>Estimated Fare (R)</label>
-              <input
-                type="text"
-                placeholder="e.g. R25"
-                value={routeData.estimatedFare}
-                onChange={(e) => setRouteData({ ...routeData, estimatedFare: e.target.value })}
-                style={styles.input}
-                required
-              />
-            </div>
-
-            <button type="submit" style={styles.routeBtn}>Submit Route for Review</button>
-          </form>
-        </div>
-
+        <section style={styles.card}>
+          <h2 style={styles.title}>My Support Tickets</h2>
+          {loading && <p style={styles.subtitle}>Loading tickets...</p>}
+          {!loading && tickets.length === 0 && <p style={styles.subtitle}>You have not submitted any support tickets.</p>}
+          {!loading && tickets.map((ticket) => (
+            <article key={ticket.id} style={styles.ticket}>
+              <div style={styles.ticketHeader}>
+                <strong>{ticket.subject}</strong>
+                <span style={styles.status}>{humanize(ticket.status || 'OPEN')}</span>
+              </div>
+              <p style={styles.ticketMeta}>
+                {humanize(ticket.issueType)} - Priority: {humanize(ticket.priority || 'MEDIUM')}
+              </p>
+              <p style={styles.ticketDescription}>{ticket.description}</p>
+              {ticket.createdAt && <p style={styles.ticketMeta}>{new Date(ticket.createdAt).toLocaleString()}</p>}
+            </article>
+          ))}
+        </section>
       </div>
     </div>
   );
@@ -136,34 +178,31 @@ const styles = {
     minHeight: '85vh',
     display: 'flex',
     justifyContent: 'center',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     background: `linear-gradient(rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.4)), url(${bgImage}) center/cover no-repeat`,
     padding: '30px 20px',
   },
   wrapper: {
-    display: 'flex',
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
     gap: '30px',
     maxWidth: '1000px',
     width: '100%',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
   },
   card: {
-    flex: '1',
-    minWidth: '320px',
     background: '#ffffff',
-    padding: '35px',
-    borderRadius: '24px',
+    padding: '30px',
+    borderRadius: '16px',
     boxShadow: '0 20px 40px rgba(0, 0, 0, 0.2)',
   },
   title: {
     fontSize: '1.5rem',
     fontWeight: '700',
     color: '#1a1a1a',
-    marginBottom: '8px',
+    margin: '0 0 8px',
   },
   subtitle: {
-    fontSize: '0.85rem',
+    fontSize: '0.9rem',
     color: '#666',
     marginBottom: '16px',
   },
@@ -174,7 +213,15 @@ const styles = {
     borderRadius: '8px',
     fontSize: '0.85rem',
     marginBottom: '14px',
-    textAlign: 'center',
+    fontWeight: '600',
+  },
+  errorMsg: {
+    background: '#fee2e2',
+    color: '#991b1b',
+    padding: '10px',
+    borderRadius: '8px',
+    fontSize: '0.85rem',
+    marginBottom: '14px',
     fontWeight: '600',
   },
   form: {
@@ -222,15 +269,33 @@ const styles = {
     cursor: 'pointer',
     boxShadow: '0 4px 12px rgba(255, 209, 92, 0.4)',
   },
-  routeBtn: {
-    marginTop: '10px',
-    padding: '12px',
-    borderRadius: '10px',
-    border: 'none',
-    background: '#1a1a1a',
-    color: '#ffffff',
-    fontSize: '0.95rem',
+  ticket: {
+    borderTop: '1px solid #e5e7eb',
+    padding: '14px 0',
+  },
+  ticketHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    gap: '12px',
+    color: '#111827',
+  },
+  status: {
+    background: '#e0f2fe',
+    color: '#075985',
+    borderRadius: '999px',
+    padding: '4px 8px',
+    fontSize: '0.75rem',
     fontWeight: '700',
-    cursor: 'pointer',
+    whiteSpace: 'nowrap',
+  },
+  ticketMeta: {
+    color: '#6b7280',
+    fontSize: '0.84rem',
+    margin: '6px 0',
+  },
+  ticketDescription: {
+    color: '#374151',
+    margin: '8px 0',
+    lineHeight: '1.45',
   },
 };

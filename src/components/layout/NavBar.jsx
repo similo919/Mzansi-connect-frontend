@@ -1,18 +1,19 @@
-import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
+import { clearAuthSession, hasRole, isAuthenticated } from '../../auth/session';
 
 export default function NavBar() {
   const navigate = useNavigate();
-  const userRole = localStorage.getItem('userRole');
+  const authenticated = isAuthenticated();
+  const admin = hasRole('ROLE_ADMIN');
 
   const handleLogout = () => {
-    localStorage.removeItem('userRole');
+    clearAuthSession();
     navigate('/login');
   };
 
-  const handleProtectedNavigation = (e, destination) => {
-    if (!userRole) {
-      e.preventDefault();
+  const handleProtectedNavigation = (event) => {
+    if (!authenticated) {
+      event.preventDefault();
       navigate('/login');
     }
   };
@@ -35,15 +36,16 @@ export default function NavBar() {
 
       <div style={styles.navLinks}>
         <NavLink to="/app" end style={getLinkStyle}>Home</NavLink>
-        <NavLink to="/app/search" onClick={(e) => handleProtectedNavigation(e, '/app/search')} style={getLinkStyle}>Search</NavLink>
-        <NavLink to="/app/reviews" onClick={(e) => handleProtectedNavigation(e, '/app/reviews')} style={getLinkStyle}>Reviews</NavLink>
-        <NavLink to="/app/safety" onClick={(e) => handleProtectedNavigation(e, '/app/safety')} style={getLinkStyle}>Safety</NavLink>
-        {userRole && <NavLink to="/app/profile" style={getLinkStyle}>Profile</NavLink>}
-        <NavLink to="/app/support" onClick={(e) => handleProtectedNavigation(e, '/app/support')} style={getLinkStyle}>Support</NavLink>
+        <NavLink to="/app/search" onClick={handleProtectedNavigation} style={getLinkStyle}>Search</NavLink>
+        <NavLink to="/app/reviews" onClick={handleProtectedNavigation} style={getLinkStyle}>Reviews</NavLink>
+        <NavLink to="/app/safety" onClick={handleProtectedNavigation} style={getLinkStyle}>Safety</NavLink>
+        {authenticated && <NavLink to="/app/profile" style={getLinkStyle}>Profile</NavLink>}
+        <NavLink to="/app/support" onClick={handleProtectedNavigation} style={getLinkStyle}>Support</NavLink>
+        {admin && <NavLink to="/admin" style={getLinkStyle}>Admin</NavLink>}
       </div>
 
       <div style={styles.authContainer}>
-        {!userRole ? (
+        {!authenticated ? (
           <>
             <button onClick={() => navigate('/login')} style={styles.loginBtn}>Login</button>
             <button onClick={() => navigate('/register')} style={styles.registerBtn}>Register</button>
@@ -65,6 +67,8 @@ const styles = {
     background: '#1a1a1a',
     color: '#fff',
     boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
+    gap: '24px',
+    flexWrap: 'wrap',
   },
   brand: {
     fontSize: '1.2rem',
@@ -76,6 +80,7 @@ const styles = {
     display: 'flex',
     gap: '24px',
     alignItems: 'center',
+    flexWrap: 'wrap',
   },
   authContainer: {
     display: 'flex',
