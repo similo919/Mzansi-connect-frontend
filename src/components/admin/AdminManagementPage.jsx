@@ -1,14 +1,75 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../api/client';
+import { fetchAreas, fetchCurrentFare } from '../../api/routeApi';
 import { hasRole } from '../../auth/session';
-import { collectionFromResponse } from '../../utils/routeDisplay';
+import { collectionFromResponse, formatFare } from '../../utils/routeDisplay';
 
 const statuses = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
 const priorities = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
 
+const emptyRouteForm = {
+  routeName: '',
+  routeCode: '',
+  startingAreaId: '',
+  destinationAreaId: '',
+  routeType: 'DIRECT',
+  estimatedDurationMinutes: '',
+  estimatedWaitingMinutes: '',
+  operatingHours: '',
+  taxiSign: '',
+  boardingInstructions: '',
+  dropOffInstructions: '',
+  travelNotes: '',
+  active: 'true',
+};
+
+const emptyFareForm = {
+  routeId: '',
+  fareId: '',
+  amount: '',
+  currency: 'ZAR',
+  fareType: 'STANDARD',
+  effectiveFrom: '',
+};
+
 function humanize(value) {
   return String(value || '').replace(/_/g, ' ').toLowerCase().replace(/^\w/, (char) => char.toUpperCase());
+}
+
+function routeIdOf(route) {
+  return route.routeId || route.id;
+}
+
+function isRouteActive(route) {
+  if (route.active !== undefined) return route.active !== false;
+  if (route.enabled !== undefined) return route.enabled !== false;
+  if (route.status) return !['INACTIVE', 'DISABLED', 'ARCHIVED'].includes(String(route.status).toUpperCase());
+  return true;
+}
+
+function routeAreaName(area, fallback) {
+  return area?.name || fallback || 'Not set';
+}
+
+function toNumberOrNull(value) {
+  if (value === '' || value === null || value === undefined) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function isSuggestionTicket(ticket) {
+  const subject = String(ticket.subject || '').toLowerCase();
+  return subject.startsWith('suggested route:') || subject.startsWith('suggested fare:');
+}
+
+function ticketStatusLabel(ticket) {
+  if (isSuggestionTicket(ticket)) {
+    if (ticket.status === 'RESOLVED') return 'Approved';
+    if (ticket.status === 'CLOSED') return 'Declined';
+  }
+
+  return humanize(ticket.status || 'OPEN');
 }
 
 function AdminManagementPage() {
@@ -17,12 +78,17 @@ function AdminManagementPage() {
   const [supportTickets, setSupportTickets] = useState([]);
   const [loadingTickets, setLoadingTickets] = useState(true);
   const [loadingReviews, setLoadingReviews] = useState(true);
+  const [loadingRoutes, setLoadingRoutes] = useState(true);
   const [error, setError] = useState('');
 
-  const [routes, setRoutes] = useState([
-    { id: 1, origin: 'Boksburg', destination: 'Johannesburg', fare: 'Managed through Fare entity' },
-    { id: 2, origin: 'Rank', destination: 'Sandton', fare: 'Managed through Fare entity' },
-  ]);
+  const [areas, setAreas] = useState([]);
+  const [routes, setRoutes] = useState([]);
+  const [routeFilter, setRouteFilter] = useState('all');
+  const [routeForm, setRouteForm] = useState(emptyRouteForm);
+  const [editingRouteId, setEditingRouteId] = useState(null);
+  const [routeSubmitting, setRouteSubmitting] = useState(false);
+  const [fareForm, setFareForm] = useState(emptyFareForm);
+  const [fareSubmitting, setFareSubmitting] = useState(false);
 
   const [reviews, setReviews] = useState([]);
 
@@ -30,6 +96,53 @@ function AdminManagementPage() {
     { id: 1, username: 'Amahle', email: 'amahle@example.com', role: 'ROLE_ADMIN' },
     { id: 2, username: 'Sipho', email: 'sipho@example.com', role: 'ROLE_USER' },
   ]);
+
+  const visibleRoutes = useMemo(() => routes.filter((route) => {
+    if (routeFilter === 'active') return isRouteActive(route);
+    if (routeFilter === 'inactive') return !isRouteActive(route);
+    return true;
+  }), [routeFilter, routes]);
+
+  const activeRouteCount = routes.filter(isRouteActive).length;
+  const inactiveRouteCount = routes.length - activeRouteCount;
+
+  const loadRoutes = async ({ showLoading = true } = {}) => {
+    if (showLoading) setLoadingRoutes(true);
+    setError('');
+
+    try {
+      let response;
+      try {
+        response = await api.get('/admin/routes', {
+          params: { page: 0, size: 200, includeInactive: true },
+        });
+      } catch {
+        response = await api.get('/routes', {
+          params: { page: 0, size: 200, includeInactive: true },
+        });
+      }
+
+      const routeList = collectionFromResponse(response.data);
+      const routesWithFares = await Promise.all(routeList.map(async (route) => {
+        if (route.currentFare) return route;
+        const routeId = routeIdOf(route);
+        if (!routeId) return route;
+
+        try {
+          const currentFare = await fetchCurrentFare(routeId);
+          return { ...route, currentFare };
+        } catch {
+          return route;
+        }
+      }));
+
+      setRoutes(routesWithFares);
+    } catch (routeError) {
+      setError(routeError.response?.data?.message || routeError.message || 'Could not load routes.');
+    } finally {
+      setLoadingRoutes(false);
+    }
+  };
 
   useEffect(() => {
     if (!hasRole('ROLE_ADMIN')) {
@@ -79,16 +192,151 @@ function AdminManagementPage() {
       }
     }
 
+    async function fetchRouteSetup() {
+      try {
+        const areaList = await fetchAreas();
+        if (active) {
+          setAreas(areaList);
+        }
+      } catch (areaError) {
+        if (active) {
+          setError(areaError.message || 'Could not load route areas.');
+        }
+      }
+
+      if (active) {
+        await loadRoutes();
+      }
+    }
+
     fetchSupportTickets();
     fetchReviews();
+    fetchRouteSetup();
 
     return () => {
       active = false;
     };
   }, [navigate]);
 
-  const handleDeleteRoute = (id) => {
-    setRoutes(routes.filter((route) => route.id !== id));
+  const resetRouteForm = () => {
+    setRouteForm(emptyRouteForm);
+    setEditingRouteId(null);
+  };
+
+  const handleEditRoute = (route) => {
+    const currentFare = route.currentFare || {};
+    setActiveTab('routes');
+    setEditingRouteId(routeIdOf(route));
+    setRouteForm({
+      routeName: route.routeName || '',
+      routeCode: route.routeCode || '',
+      startingAreaId: route.startingArea?.id || route.startingAreaId || '',
+      destinationAreaId: route.destinationArea?.id || route.destinationAreaId || '',
+      routeType: route.routeType || 'DIRECT',
+      estimatedDurationMinutes: route.estimatedDurationMinutes ?? '',
+      estimatedWaitingMinutes: route.estimatedWaitingMinutes ?? '',
+      operatingHours: route.operatingHours || '',
+      taxiSign: route.taxiSign || '',
+      boardingInstructions: route.boardingInstructions || '',
+      dropOffInstructions: route.dropOffInstructions || '',
+      travelNotes: route.travelNotes || '',
+      active: isRouteActive(route) ? 'true' : 'false',
+    });
+    setFareForm({
+      routeId: routeIdOf(route) || '',
+      fareId: currentFare.id || currentFare.fareId || '',
+      amount: currentFare.amount ?? '',
+      currency: currentFare.currency || 'ZAR',
+      fareType: currentFare.fareType || 'STANDARD',
+      effectiveFrom: currentFare.effectiveFrom ? String(currentFare.effectiveFrom).slice(0, 10) : '',
+    });
+  };
+
+  const handleSaveRoute = async (event) => {
+    event.preventDefault();
+    setError('');
+    setRouteSubmitting(true);
+
+    const payload = {
+      routeName: routeForm.routeName.trim(),
+      routeCode: routeForm.routeCode.trim(),
+      startingAreaId: Number(routeForm.startingAreaId),
+      destinationAreaId: Number(routeForm.destinationAreaId),
+      routeType: routeForm.routeType,
+      estimatedDurationMinutes: toNumberOrNull(routeForm.estimatedDurationMinutes),
+      estimatedWaitingMinutes: toNumberOrNull(routeForm.estimatedWaitingMinutes),
+      operatingHours: routeForm.operatingHours.trim(),
+      taxiSign: routeForm.taxiSign.trim(),
+      boardingInstructions: routeForm.boardingInstructions.trim(),
+      dropOffInstructions: routeForm.dropOffInstructions.trim(),
+      travelNotes: routeForm.travelNotes.trim(),
+      active: routeForm.active === 'true',
+    };
+
+    try {
+      if (editingRouteId) {
+        await api.put(`/admin/routes/${editingRouteId}`, payload);
+      } else {
+        await api.post('/admin/routes', payload);
+      }
+      resetRouteForm();
+      await loadRoutes({ showLoading: false });
+    } catch (routeError) {
+      setError(routeError.response?.data?.message || 'Could not save route.');
+    } finally {
+      setRouteSubmitting(false);
+    }
+  };
+
+  const handleToggleRouteActive = async (route) => {
+    const routeId = routeIdOf(route);
+    if (!routeId) return;
+
+    const active = !isRouteActive(route);
+    setError('');
+
+    try {
+      try {
+        await api.put(`/admin/routes/${routeId}/status`, { active });
+      } catch {
+        await api.put(`/admin/routes/${routeId}`, { ...route, active });
+      }
+
+      setRoutes((current) => current.map((item) => (
+        routeIdOf(item) === routeId ? { ...item, active } : item
+      )));
+    } catch (routeError) {
+      setError(routeError.response?.data?.message || 'Could not update route status.');
+    }
+  };
+
+  const handleSaveFare = async (event) => {
+    event.preventDefault();
+    setError('');
+    setFareSubmitting(true);
+
+    const payload = {
+      routeId: Number(fareForm.routeId),
+      amount: Number(fareForm.amount),
+      currency: fareForm.currency.trim() || 'ZAR',
+      fareType: fareForm.fareType.trim() || 'STANDARD',
+      effectiveFrom: fareForm.effectiveFrom || null,
+    };
+
+    try {
+      if (fareForm.fareId) {
+        await api.put(`/admin/fares/${fareForm.fareId}`, payload);
+      } else {
+        await api.post('/admin/fares', payload);
+      }
+
+      setFareForm(emptyFareForm);
+      await loadRoutes({ showLoading: false });
+    } catch (fareError) {
+      setError(fareError.response?.data?.message || 'Could not save fare.');
+    } finally {
+      setFareSubmitting(false);
+    }
   };
 
   const handleModerateReview = async (id, newStatus) => {
@@ -138,12 +386,41 @@ function AdminManagementPage() {
     }
   };
 
+  const renderRouteRow = (route) => {
+    const routeId = routeIdOf(route);
+    const active = isRouteActive(route);
+
+    return (
+      <tr key={routeId || route.routeCode}>
+        <td style={styles.cell}>
+          <strong>{route.routeName || 'Unnamed route'}</strong>
+          <p style={styles.meta}>{route.routeCode || 'No route code'}</p>
+        </td>
+        <td style={styles.cell}>
+          {routeAreaName(route.startingArea, route.startingAreaName)} to {routeAreaName(route.destinationArea, route.destinationAreaName)}
+        </td>
+        <td style={styles.cell}>{formatFare(route.currentFare)}</td>
+        <td style={styles.cell}>
+          <span style={active ? styles.activeBadge : styles.inactiveBadge}>{active ? 'Active' : 'Inactive'}</span>
+        </td>
+        <td style={styles.cell}>
+          <div style={styles.actions}>
+            <button type="button" onClick={() => handleEditRoute(route)} style={styles.primaryBtn}>Edit</button>
+            <button type="button" onClick={() => handleToggleRouteActive(route)} style={active ? styles.warningBtn : styles.successBtn}>
+              {active ? 'Deactivate' : 'Activate'}
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <div style={styles.page}>
       <div style={styles.header}>
         <div>
           <h1 style={styles.title}>Admin Dashboard</h1>
-          <p style={styles.subtitle}>Manage platform moderation and support operations.</p>
+          <p style={styles.subtitle}>Manage platform moderation, support operations, routes, and fares.</p>
         </div>
         <button type="button" onClick={() => navigate('/app')} style={styles.backBtn}>Back to app</button>
       </div>
@@ -179,9 +456,19 @@ function AdminManagementPage() {
                     {humanize(ticket.issueType)} - {ticket.user?.email || 'Unknown user'}
                   </p>
                 </div>
-                <span style={styles.status}>{humanize(ticket.status || 'OPEN')}</span>
+                <span style={styles.status}>{ticketStatusLabel(ticket)}</span>
               </div>
               <p style={styles.description}>{ticket.description}</p>
+              {isSuggestionTicket(ticket) && (
+                <div style={styles.suggestionActions}>
+                  <button type="button" onClick={() => updateTicketStatus(ticket.id, 'RESOLVED')} style={styles.successBtn}>
+                    Approve suggestion
+                  </button>
+                  <button type="button" onClick={() => updateTicketStatus(ticket.id, 'CLOSED')} style={styles.dangerBtn}>
+                    Decline suggestion
+                  </button>
+                </div>
+              )}
               <div style={styles.ticketControls}>
                 <label style={styles.label}>
                   Status
@@ -215,30 +502,148 @@ function AdminManagementPage() {
 
       {activeTab === 'routes' && (
         <section style={styles.panel}>
-          <h2 style={styles.sectionTitle}>Manage Taxi Routes & Fares</h2>
-          <p style={styles.meta}>Route fare display should come from the Fare entity, not a price stored on Route.</p>
-          <table style={styles.table}>
-            <thead>
-              <tr style={styles.tableHead}>
-                <th style={styles.cell}>Origin</th>
-                <th style={styles.cell}>Destination</th>
-                <th style={styles.cell}>Fare</th>
-                <th style={styles.cell}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {routes.map((route) => (
-                <tr key={route.id}>
-                  <td style={styles.cell}>{route.origin}</td>
-                  <td style={styles.cell}>{route.destination}</td>
-                  <td style={styles.cell}>{route.fare}</td>
-                  <td style={styles.cell}>
-                    <button type="button" onClick={() => handleDeleteRoute(route.id)} style={styles.dangerBtn}>Delete</button>
-                  </td>
+          <div style={styles.routeHeader}>
+            <div>
+              <h2 style={styles.sectionTitle}>Manage Taxi Routes & Fares</h2>
+              <p style={styles.meta}>{activeRouteCount} active routes, {inactiveRouteCount} inactive routes.</p>
+            </div>
+            <button type="button" onClick={() => loadRoutes()} style={styles.secondaryBtn}>Refresh</button>
+          </div>
+
+          <div style={styles.routeForms}>
+            <form onSubmit={handleSaveRoute} style={styles.formBox}>
+              <h3 style={styles.formTitle}>{editingRouteId ? 'Edit Route' : 'Add Route'}</h3>
+              <div style={styles.formGrid}>
+                <label style={styles.label}>
+                  Route name
+                  <input value={routeForm.routeName} onChange={(event) => setRouteForm({ ...routeForm, routeName: event.target.value })} style={styles.input} required />
+                </label>
+                <label style={styles.label}>
+                  Route code
+                  <input value={routeForm.routeCode} onChange={(event) => setRouteForm({ ...routeForm, routeCode: event.target.value })} style={styles.input} />
+                </label>
+                <label style={styles.label}>
+                  Starting area
+                  <select value={routeForm.startingAreaId} onChange={(event) => setRouteForm({ ...routeForm, startingAreaId: event.target.value })} style={styles.select} required>
+                    <option value="">Select area</option>
+                    {areas.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
+                  </select>
+                </label>
+                <label style={styles.label}>
+                  Destination area
+                  <select value={routeForm.destinationAreaId} onChange={(event) => setRouteForm({ ...routeForm, destinationAreaId: event.target.value })} style={styles.select} required>
+                    <option value="">Select area</option>
+                    {areas.map((area) => <option key={area.id} value={area.id}>{area.name}</option>)}
+                  </select>
+                </label>
+                <label style={styles.label}>
+                  Route type
+                  <select value={routeForm.routeType} onChange={(event) => setRouteForm({ ...routeForm, routeType: event.target.value })} style={styles.select}>
+                    <option value="DIRECT">Direct</option>
+                    <option value="CONNECTING">Connecting</option>
+                  </select>
+                </label>
+                <label style={styles.label}>
+                  Status
+                  <select value={routeForm.active} onChange={(event) => setRouteForm({ ...routeForm, active: event.target.value })} style={styles.select}>
+                    <option value="true">Active</option>
+                    <option value="false">Inactive</option>
+                  </select>
+                </label>
+                <label style={styles.label}>
+                  Duration minutes
+                  <input type="number" min="0" value={routeForm.estimatedDurationMinutes} onChange={(event) => setRouteForm({ ...routeForm, estimatedDurationMinutes: event.target.value })} style={styles.input} />
+                </label>
+                <label style={styles.label}>
+                  Waiting minutes
+                  <input type="number" min="0" value={routeForm.estimatedWaitingMinutes} onChange={(event) => setRouteForm({ ...routeForm, estimatedWaitingMinutes: event.target.value })} style={styles.input} />
+                </label>
+                <label style={styles.label}>
+                  Operating hours
+                  <input value={routeForm.operatingHours} onChange={(event) => setRouteForm({ ...routeForm, operatingHours: event.target.value })} style={styles.input} />
+                </label>
+                <label style={styles.label}>
+                  Taxi sign
+                  <input value={routeForm.taxiSign} onChange={(event) => setRouteForm({ ...routeForm, taxiSign: event.target.value })} style={styles.input} />
+                </label>
+              </div>
+              <label style={styles.label}>
+                Boarding instructions
+                <textarea rows="2" value={routeForm.boardingInstructions} onChange={(event) => setRouteForm({ ...routeForm, boardingInstructions: event.target.value })} style={styles.textarea} />
+              </label>
+              <label style={styles.label}>
+                Drop-off instructions
+                <textarea rows="2" value={routeForm.dropOffInstructions} onChange={(event) => setRouteForm({ ...routeForm, dropOffInstructions: event.target.value })} style={styles.textarea} />
+              </label>
+              <label style={styles.label}>
+                Travel notes
+                <textarea rows="2" value={routeForm.travelNotes} onChange={(event) => setRouteForm({ ...routeForm, travelNotes: event.target.value })} style={styles.textarea} />
+              </label>
+              <div style={styles.actions}>
+                <button type="submit" disabled={routeSubmitting} style={styles.successBtn}>
+                  {routeSubmitting ? 'Saving...' : editingRouteId ? 'Save route changes' : 'Add route'}
+                </button>
+                {editingRouteId && <button type="button" onClick={resetRouteForm} style={styles.secondaryBtn}>Cancel edit</button>}
+              </div>
+            </form>
+
+            <form onSubmit={handleSaveFare} style={styles.formBox}>
+              <h3 style={styles.formTitle}>Edit Route Fare</h3>
+              <label style={styles.label}>
+                Route
+                <select value={fareForm.routeId} onChange={(event) => setFareForm({ ...fareForm, routeId: event.target.value, fareId: '' })} style={styles.select} required>
+                  <option value="">Select route</option>
+                  {routes.map((route) => (
+                    <option key={routeIdOf(route)} value={routeIdOf(route)}>{route.routeName || route.routeCode}</option>
+                  ))}
+                </select>
+              </label>
+              <div style={styles.formGrid}>
+                <label style={styles.label}>
+                  Amount
+                  <input type="number" min="0" step="0.01" value={fareForm.amount} onChange={(event) => setFareForm({ ...fareForm, amount: event.target.value })} style={styles.input} required />
+                </label>
+                <label style={styles.label}>
+                  Currency
+                  <input value={fareForm.currency} onChange={(event) => setFareForm({ ...fareForm, currency: event.target.value.toUpperCase() })} style={styles.input} required />
+                </label>
+                <label style={styles.label}>
+                  Fare type
+                  <input value={fareForm.fareType} onChange={(event) => setFareForm({ ...fareForm, fareType: event.target.value.toUpperCase() })} style={styles.input} />
+                </label>
+                <label style={styles.label}>
+                  Effective from
+                  <input type="date" value={fareForm.effectiveFrom} onChange={(event) => setFareForm({ ...fareForm, effectiveFrom: event.target.value })} style={styles.input} />
+                </label>
+              </div>
+              <button type="submit" disabled={fareSubmitting} style={styles.primaryBtn}>
+                {fareSubmitting ? 'Saving fare...' : 'Save fare'}
+              </button>
+            </form>
+          </div>
+
+          <div style={styles.filterBar}>
+            <button type="button" onClick={() => setRouteFilter('all')} style={filterStyle(routeFilter === 'all')}>All</button>
+            <button type="button" onClick={() => setRouteFilter('active')} style={filterStyle(routeFilter === 'active')}>Active</button>
+            <button type="button" onClick={() => setRouteFilter('inactive')} style={filterStyle(routeFilter === 'inactive')}>Inactive</button>
+          </div>
+
+          {loadingRoutes && <p>Loading routes...</p>}
+          {!loadingRoutes && visibleRoutes.length === 0 && <p>No routes found for this filter.</p>}
+          {!loadingRoutes && visibleRoutes.length > 0 && (
+            <table style={styles.table}>
+              <thead>
+                <tr style={styles.tableHead}>
+                  <th style={styles.cell}>Route</th>
+                  <th style={styles.cell}>Path</th>
+                  <th style={styles.cell}>Current fare</th>
+                  <th style={styles.cell}>Status</th>
+                  <th style={styles.cell}>Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>{visibleRoutes.map(renderRouteRow)}</tbody>
+            </table>
+          )}
         </section>
       )}
 
@@ -306,12 +711,25 @@ function tabStyle(active) {
   };
 }
 
+function filterStyle(active) {
+  return {
+    width: 'auto',
+    padding: '8px 12px',
+    background: active ? '#2563eb' : '#eef2f7',
+    color: active ? '#fff' : '#1f2937',
+    border: 'none',
+    borderRadius: '6px',
+    cursor: 'pointer',
+    fontWeight: '700',
+  };
+}
+
 export default AdminManagementPage;
 
 const styles = {
   page: {
     padding: '24px',
-    maxWidth: '1050px',
+    maxWidth: '1180px',
     margin: '0 auto',
     fontFamily: 'Arial, sans-serif',
   },
@@ -356,9 +774,47 @@ const styles = {
     boxShadow: '0 8px 18px rgba(0,0,0,0.08)',
   },
   sectionTitle: {
-    margin: '0 0 14px',
+    margin: '0 0 8px',
     color: '#111827',
     fontSize: '1.2rem',
+  },
+  routeHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    gap: '16px',
+    alignItems: 'flex-start',
+    marginBottom: '14px',
+  },
+  routeForms: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1.6fr) minmax(280px, 0.8fr)',
+    gap: '16px',
+    margin: '18px 0',
+  },
+  formBox: {
+    border: '1px solid #e5e7eb',
+    borderRadius: '8px',
+    padding: '14px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+    background: '#fbfdff',
+  },
+  formTitle: {
+    margin: 0,
+    color: '#111827',
+    fontSize: '1rem',
+  },
+  formGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+    gap: '12px',
+  },
+  filterBar: {
+    display: 'flex',
+    gap: '8px',
+    flexWrap: 'wrap',
+    margin: '16px 0 8px',
   },
   table: {
     width: '100%',
@@ -372,6 +828,7 @@ const styles = {
   cell: {
     padding: '10px',
     border: '1px solid #ddd',
+    verticalAlign: 'top',
   },
   ticket: {
     border: '1px solid #e5e7eb',
@@ -394,6 +851,22 @@ const styles = {
     fontWeight: '700',
     whiteSpace: 'nowrap',
   },
+  activeBadge: {
+    background: '#dcfce7',
+    color: '#166534',
+    borderRadius: '999px',
+    padding: '5px 9px',
+    fontSize: '0.78rem',
+    fontWeight: '700',
+  },
+  inactiveBadge: {
+    background: '#fee2e2',
+    color: '#991b1b',
+    borderRadius: '999px',
+    padding: '5px 9px',
+    fontSize: '0.78rem',
+    fontWeight: '700',
+  },
   meta: {
     margin: '5px 0',
     color: '#6b7280',
@@ -402,12 +875,19 @@ const styles = {
   description: {
     color: '#374151',
     lineHeight: '1.45',
+    whiteSpace: 'pre-wrap',
   },
   ticketControls: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
     gap: '12px',
     marginTop: '12px',
+  },
+  suggestionActions: {
+    display: 'flex',
+    gap: '10px',
+    flexWrap: 'wrap',
+    margin: '12px 0',
   },
   label: {
     display: 'flex',
@@ -417,15 +897,29 @@ const styles = {
     fontWeight: '700',
     fontSize: '0.86rem',
   },
+  input: {
+    padding: '9px',
+    borderRadius: '8px',
+    border: '1px solid #d1d5db',
+    background: '#fff',
+  },
   select: {
     padding: '9px',
     borderRadius: '8px',
     border: '1px solid #d1d5db',
     background: '#fff',
   },
+  textarea: {
+    padding: '9px',
+    borderRadius: '8px',
+    border: '1px solid #d1d5db',
+    background: '#fff',
+    resize: 'vertical',
+  },
   actions: {
     display: 'flex',
     gap: '10px',
+    flexWrap: 'wrap',
   },
   primaryBtn: {
     width: 'auto',
@@ -435,6 +929,17 @@ const styles = {
     padding: '7px 11px',
     cursor: 'pointer',
     borderRadius: '5px',
+    fontWeight: '700',
+  },
+  secondaryBtn: {
+    width: 'auto',
+    background: '#4b5563',
+    color: '#fff',
+    border: 'none',
+    padding: '7px 11px',
+    cursor: 'pointer',
+    borderRadius: '5px',
+    fontWeight: '700',
   },
   successBtn: {
     width: 'auto',
@@ -444,6 +949,17 @@ const styles = {
     padding: '7px 11px',
     cursor: 'pointer',
     borderRadius: '5px',
+    fontWeight: '700',
+  },
+  warningBtn: {
+    width: 'auto',
+    background: '#f59e0b',
+    color: '#111827',
+    border: 'none',
+    padding: '7px 11px',
+    cursor: 'pointer',
+    borderRadius: '5px',
+    fontWeight: '700',
   },
   dangerBtn: {
     width: 'auto',
@@ -453,6 +969,7 @@ const styles = {
     padding: '7px 11px',
     cursor: 'pointer',
     borderRadius: '5px',
+    fontWeight: '700',
   },
   error: {
     background: '#fee2e2',
