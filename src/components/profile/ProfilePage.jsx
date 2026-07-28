@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import api from '../../api/client';
+import { getStoredUser, normalizeUser, setAuthSession } from '../../auth/session';
 import { collectionFromResponse, formatDuration, formatFare } from '../../utils/routeDisplay';
 import bgImage from '../../assets/EzEvog9W8AEOGqH.jpg';
 
 export default function ProfilePage() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => getStoredUser());
   const [savedRoutes, setSavedRoutes] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -23,7 +24,13 @@ export default function ProfilePage() {
       if (!active) return;
 
       if (meResult.status === 'fulfilled') {
-        setUser(meResult.value.data);
+        const currentUser = normalizeUser(meResult.value.data);
+        setUser(currentUser);
+        setAuthSession({
+          token: localStorage.getItem('accessToken'),
+          roles: currentUser?.roles || [],
+          user: currentUser,
+        });
       }
 
       if (savedRoutesResult.status === 'fulfilled') {
@@ -82,6 +89,10 @@ export default function ProfilePage() {
     );
   };
 
+  const displayName = user?.displayName || [user?.firstName, user?.lastName].filter(Boolean).join(' ') || 'Not provided';
+  const displayEmail = user?.email || 'Not provided';
+  const displayRoles = (user?.roles || []).join(', ') || 'ROLE_USER';
+
   return (
     <div style={styles.page}>
       <div style={styles.wrapper}>
@@ -96,10 +107,10 @@ export default function ProfilePage() {
               <h2 style={styles.sectionTitle}>User Information</h2>
               {user ? (
                 <>
-                  <p style={styles.text}><strong>Name:</strong> {user.firstName} {user.lastName}</p>
-                  <p style={styles.text}><strong>Email:</strong> {user.email}</p>
+                  <p style={styles.text}><strong>Name:</strong> {displayName}</p>
+                  <p style={styles.text}><strong>Email:</strong> {displayEmail}</p>
                   <p style={styles.text}><strong>Status:</strong> {user.enabled ? 'Enabled' : 'Disabled'}</p>
-                  <p style={styles.text}><strong>Roles:</strong> {(user.roles || []).join(', ') || 'ROLE_USER'}</p>
+                  <p style={styles.text}><strong>Roles:</strong> {displayRoles}</p>
                   {user.createdAt && <p style={styles.text}><strong>Created:</strong> {new Date(user.createdAt).toLocaleString()}</p>}
                 </>
               ) : (

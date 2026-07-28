@@ -1,4 +1,4 @@
-import { setAuthSession } from '../auth/session';
+import { normalizeUser, setAuthSession } from '../auth/session';
 import { apiRequest } from './apiClient';
 
 function getLoginPayload(response) {
@@ -52,7 +52,7 @@ export async function loginUser(email, password) {
 }
 
 export function getCurrentUser() {
-  return apiRequest('/auth/me');
+  return apiRequest('/auth/me').then(normalizeUser);
 }
 
 export function logoutUser() {
