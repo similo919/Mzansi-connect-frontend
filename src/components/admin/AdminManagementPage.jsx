@@ -72,6 +72,69 @@ function ticketStatusLabel(ticket) {
   return humanize(ticket.status || 'OPEN');
 }
 
+function normalizeLookup(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function unwrapEntity(responseData) {
+  if (responseData?.data && typeof responseData.data === 'object' && !Array.isArray(responseData.data)) {
+    return responseData.data;
+  }
+
+  return responseData;
+}
+
+function parseSuggestionDetails(description) {
+  return String(description || '').split('\n').reduce((details, line) => {
+    const separatorIndex = line.indexOf(':');
+    if (separatorIndex === -1) return details;
+
+    const key = normalizeLookup(line.slice(0, separatorIndex));
+    const value = line.slice(separatorIndex + 1).trim();
+    return { ...details, [key]: value };
+  }, {});
+}
+
+function parseMoney(value) {
+  const text = String(value || '');
+  const amountMatch = text.match(/\d+(\.\d+)?/);
+  const currencyMatch = text.match(/\b[A-Z]{3}\b/);
+
+  return {
+    amount: amountMatch ? Number(amountMatch[0]) : null,
+    currency: currencyMatch?.[0] || 'ZAR',
+  };
+}
+
+function findAreaByName(areas, name) {
+  const lookup = normalizeLookup(name);
+  if (!lookup) return null;
+
+  return areas.find((area) => normalizeLookup(area.name) === lookup)
+    || areas.find((area) => normalizeLookup(area.name).includes(lookup) || lookup.includes(normalizeLookup(area.name)));
+}
+
+function findRouteByNameOrCode(routes, value) {
+  const lookup = normalizeLookup(value);
+  if (!lookup) return null;
+
+  return routes.find((route) => (
+    normalizeLookup(route.routeName) === lookup
+    || normalizeLookup(route.routeCode) === lookup
+  )) || routes.find((route) => (
+    normalizeLookup(route.routeName).includes(lookup)
+    || normalizeLookup(route.routeCode).includes(lookup)
+    || lookup.includes(normalizeLookup(route.routeName))
+    || lookup.includes(normalizeLookup(route.routeCode))
+  ));
+}
+
+function buildRouteCode(startingArea, destinationArea) {
+  const start = String(startingArea || 'ROUTE').slice(0, 3).toUpperCase();
+  const end = String(destinationArea || 'NEW').slice(0, 3).toUpperCase();
+  return `${start}-${end}-${Date.now().toString().slice(-4)}`;
+}
+
 function AdminManagementPage() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('support');
@@ -89,6 +152,7 @@ function AdminManagementPage() {
   const [routeSubmitting, setRouteSubmitting] = useState(false);
   const [fareForm, setFareForm] = useState(emptyFareForm);
   const [fareSubmitting, setFareSubmitting] = useState(false);
+  const [approvingTicketId, setApprovingTicketId] = useState(null);
 
   const [reviews, setReviews] = useState([]);
 
@@ -360,16 +424,124 @@ function AdminManagementPage() {
     )));
   };
 
+  const saveTicketStatus = async (ticketId, status) => {
+    const response = await api.put(`/admin/support-tickets/${ticketId}/status`, { status });
+    const updatedTicket = { id: ticketId, ...response.data };
+    setSupportTickets((current) => current.map((ticket) => (
+      ticket.id === ticketId ? { ...ticket, ...updatedTicket } : ticket
+    )));
+    return updatedTicket;
+  };
+
   const updateTicketStatus = async (ticketId, status) => {
     setError('');
 
     try {
-      const response = await api.put(`/admin/support-tickets/${ticketId}/status`, { status });
-      setSupportTickets((current) => current.map((ticket) => (
-        ticket.id === ticketId ? { ...ticket, ...response.data } : ticket
-      )));
+      await saveTicketStatus(ticketId, status);
     } catch (statusError) {
       setError(statusError.response?.data?.message || 'Could not update ticket status.');
+    }
+  };
+
+  const approveFareSuggestion = async (ticket) => {
+    const details = parseSuggestionDetails(ticket.description);
+    const routeName = details.route || String(ticket.subject || '').replace(/^Suggested fare:\s*/i, '').trim();
+    const route = findRouteByNameOrCode(routes, routeName);
+
+    if (!route) {
+      throw new Error('Could not match this fare suggestion to an existing route. Edit the route fare manually or include the route name/code in the suggestion.');
+    }
+
+    const suggestedFare = parseMoney(details['suggested fare']);
+    if (!Number.isFinite(suggestedFare.amount)) {
+      throw new Error('This fare suggestion does not include a valid suggested fare amount.');
+    }
+
+    const routeId = routeIdOf(route);
+    const currentFare = route.currentFare || {};
+    const payload = {
+      routeId,
+      amount: suggestedFare.amount,
+      currency: suggestedFare.currency || currentFare.currency || 'ZAR',
+      fareType: currentFare.fareType || 'STANDARD',
+      effectiveFrom: new Date().toISOString().slice(0, 10),
+    };
+
+    const fareId = currentFare.id || currentFare.fareId;
+    if (fareId) {
+      await api.put(`/admin/fares/${fareId}`, payload);
+    } else {
+      await api.post('/admin/fares', payload);
+    }
+  };
+
+  const approveRouteSuggestion = async (ticket) => {
+    const details = parseSuggestionDetails(ticket.description);
+    const startingAreaName = details['starting area'];
+    const destinationAreaName = details['destination area'];
+    const startingArea = findAreaByName(areas, startingAreaName);
+    const destinationArea = findAreaByName(areas, destinationAreaName);
+
+    if (!startingArea || !destinationArea) {
+      throw new Error('Could not match the suggested starting or destination area to existing areas.');
+    }
+
+    const payload = {
+      routeName: details['route name'] && details['route name'] !== 'Not provided'
+        ? details['route name']
+        : `${startingArea.name} to ${destinationArea.name}`,
+      routeCode: buildRouteCode(startingArea.name, destinationArea.name),
+      startingAreaId: Number(startingArea.id),
+      destinationAreaId: Number(destinationArea.id),
+      routeType: 'DIRECT',
+      estimatedDurationMinutes: null,
+      estimatedWaitingMinutes: null,
+      operatingHours: '',
+      taxiSign: '',
+      boardingInstructions: details['pickup rank'] && details['pickup rank'] !== 'Not provided'
+        ? `Board at ${details['pickup rank']}.`
+        : '',
+      dropOffInstructions: details['drop-off rank'] && details['drop-off rank'] !== 'Not provided'
+        ? `Drop off at ${details['drop-off rank']}.`
+        : '',
+      travelNotes: ticket.description,
+      active: true,
+    };
+
+    const routeResponse = await api.post('/admin/routes', payload);
+    const createdRoute = unwrapEntity(routeResponse.data);
+    const createdRouteId = routeIdOf(createdRoute);
+    const estimatedFare = parseMoney(details['estimated fare']);
+
+    if (createdRouteId && Number.isFinite(estimatedFare.amount)) {
+      await api.post('/admin/fares', {
+        routeId: createdRouteId,
+        amount: estimatedFare.amount,
+        currency: estimatedFare.currency || 'ZAR',
+        fareType: 'STANDARD',
+        effectiveFrom: new Date().toISOString().slice(0, 10),
+      });
+    }
+  };
+
+  const approveSuggestion = async (ticket) => {
+    setError('');
+    setApprovingTicketId(ticket.id);
+
+    try {
+      const subject = String(ticket.subject || '').toLowerCase();
+      if (subject.startsWith('suggested fare:')) {
+        await approveFareSuggestion(ticket);
+      } else if (subject.startsWith('suggested route:')) {
+        await approveRouteSuggestion(ticket);
+      }
+
+      await saveTicketStatus(ticket.id, 'RESOLVED');
+      await loadRoutes({ showLoading: false });
+    } catch (approvalError) {
+      setError(approvalError.response?.data?.message || approvalError.message || 'Could not approve suggestion.');
+    } finally {
+      setApprovingTicketId(null);
     }
   };
 
@@ -461,8 +633,13 @@ function AdminManagementPage() {
               <p style={styles.description}>{ticket.description}</p>
               {isSuggestionTicket(ticket) && (
                 <div style={styles.suggestionActions}>
-                  <button type="button" onClick={() => updateTicketStatus(ticket.id, 'RESOLVED')} style={styles.successBtn}>
-                    Approve suggestion
+                  <button
+                    type="button"
+                    onClick={() => approveSuggestion(ticket)}
+                    disabled={approvingTicketId === ticket.id}
+                    style={styles.successBtn}
+                  >
+                    {approvingTicketId === ticket.id ? 'Approving...' : 'Approve suggestion'}
                   </button>
                   <button type="button" onClick={() => updateTicketStatus(ticket.id, 'CLOSED')} style={styles.dangerBtn}>
                     Decline suggestion
