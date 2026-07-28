@@ -1,0 +1,301 @@
+import { useEffect, useState } from 'react';
+import api from '../../api/client';
+import { collectionFromResponse } from '../../utils/routeDisplay';
+import bgImage from '../../assets/EzEvog9W8AEOGqH.jpg';
+
+const issueTypes = [
+  'FARE_DISPUTE',
+  'INCORRECT_ROUTE',
+  'INCORRECT_TAXI_RANK',
+  'SAFETY_CONCERN',
+  'ACCOUNT_PROBLEM',
+  'TECHNICAL_PROBLEM',
+  'OTHER',
+];
+
+function humanize(value) {
+  return String(value || '').replace(/_/g, ' ').toLowerCase().replace(/^\w/, (char) => char.toUpperCase());
+}
+
+export default function SupportPage() {
+  const [ticketData, setTicketData] = useState({
+    issueType: 'FARE_DISPUTE',
+    subject: '',
+    description: '',
+  });
+  const [tickets, setTickets] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [success, setSuccess] = useState('');
+  const [error, setError] = useState('');
+
+  const loadTickets = async ({ showLoading = true } = {}) => {
+    if (showLoading) setLoading(true);
+    setError('');
+
+    try {
+      const response = await api.get('/support-tickets/me');
+      setTickets(collectionFromResponse(response.data));
+    } catch (ticketsError) {
+      setError(ticketsError.response?.data?.message || 'Could not load your support tickets.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+
+    async function fetchTickets() {
+      try {
+        const response = await api.get('/support-tickets/me');
+        if (active) {
+          setTickets(collectionFromResponse(response.data));
+        }
+      } catch (ticketsError) {
+        if (active) {
+          setError(ticketsError.response?.data?.message || 'Could not load your support tickets.');
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    fetchTickets();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleTicketSubmit = async (event) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setSuccess('');
+    setError('');
+
+    try {
+      await api.post('/support-tickets', {
+        issueType: ticketData.issueType,
+        subject: ticketData.subject.trim(),
+        description: ticketData.description.trim(),
+      });
+      setTicketData({ issueType: 'FARE_DISPUTE', subject: '', description: '' });
+      setSuccess('Support ticket submitted successfully.');
+      await loadTickets();
+    } catch (submitError) {
+      if (submitError.response?.status === 403) {
+        setError('You are not authorized to create a support ticket.');
+      } else {
+        setError(submitError.response?.data?.message || 'Could not submit support ticket.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div style={styles.outerContainer}>
+      <div style={styles.wrapper}>
+        <section style={styles.card}>
+          <h2 style={styles.title}>Contact & Support</h2>
+          <p style={styles.subtitle}>Create a ticket for fare, route, safety, account, or technical problems.</p>
+
+          {success && <div style={styles.successMsg}>{success}</div>}
+          {error && <div style={styles.errorMsg}>{error}</div>}
+
+          <form onSubmit={handleTicketSubmit} style={styles.form}>
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Issue type</label>
+              <select
+                value={ticketData.issueType}
+                onChange={(event) => setTicketData({ ...ticketData, issueType: event.target.value })}
+                style={styles.input}
+              >
+                {issueTypes.map((type) => (
+                  <option key={type} value={type}>{humanize(type)}</option>
+                ))}
+              </select>
+            </div>
+
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Subject</label>
+              <input
+                type="text"
+                placeholder="Briefly describe the issue"
+                value={ticketData.subject}
+                onChange={(event) => setTicketData({ ...ticketData, subject: event.target.value })}
+                style={styles.input}
+                required
+              />
+            </div>
+
+            <div style={styles.inputGroup}>
+              <label style={styles.label}>Description</label>
+              <textarea
+                rows="5"
+                placeholder="Provide details that can help support investigate."
+                value={ticketData.description}
+                onChange={(event) => setTicketData({ ...ticketData, description: event.target.value })}
+                style={styles.textarea}
+                required
+              />
+            </div>
+
+            <button type="submit" disabled={submitting} style={styles.submitBtn}>
+              {submitting ? 'Submitting...' : 'Submit ticket'}
+            </button>
+          </form>
+        </section>
+
+        <section style={styles.card}>
+          <h2 style={styles.title}>My Support Tickets</h2>
+          {loading && <p style={styles.subtitle}>Loading tickets...</p>}
+          {!loading && tickets.length === 0 && <p style={styles.subtitle}>You have not submitted any support tickets.</p>}
+          {!loading && tickets.map((ticket) => (
+            <article key={ticket.id} style={styles.ticket}>
+              <div style={styles.ticketHeader}>
+                <strong>{ticket.subject}</strong>
+                <span style={styles.status}>{humanize(ticket.status || 'OPEN')}</span>
+              </div>
+              <p style={styles.ticketMeta}>
+                {humanize(ticket.issueType)} - Priority: {humanize(ticket.priority || 'MEDIUM')}
+              </p>
+              <p style={styles.ticketDescription}>{ticket.description}</p>
+              {ticket.createdAt && <p style={styles.ticketMeta}>{new Date(ticket.createdAt).toLocaleString()}</p>}
+            </article>
+          ))}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+const styles = {
+  outerContainer: {
+    minHeight: '85vh',
+    display: 'flex',
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    background: `linear-gradient(rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.4)), url(${bgImage}) center/cover no-repeat`,
+    padding: '30px 20px',
+  },
+  wrapper: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+    gap: '30px',
+    maxWidth: '1000px',
+    width: '100%',
+  },
+  card: {
+    background: '#ffffff',
+    padding: '30px',
+    borderRadius: '16px',
+    boxShadow: '0 20px 40px rgba(0, 0, 0, 0.2)',
+  },
+  title: {
+    fontSize: '1.5rem',
+    fontWeight: '700',
+    color: '#1a1a1a',
+    margin: '0 0 8px',
+  },
+  subtitle: {
+    fontSize: '0.9rem',
+    color: '#666',
+    marginBottom: '16px',
+  },
+  successMsg: {
+    background: '#d1fae5',
+    color: '#065f46',
+    padding: '10px',
+    borderRadius: '8px',
+    fontSize: '0.85rem',
+    marginBottom: '14px',
+    fontWeight: '600',
+  },
+  errorMsg: {
+    background: '#fee2e2',
+    color: '#991b1b',
+    padding: '10px',
+    borderRadius: '8px',
+    fontSize: '0.85rem',
+    marginBottom: '14px',
+    fontWeight: '600',
+  },
+  form: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '14px',
+    marginTop: '15px',
+  },
+  inputGroup: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+  },
+  label: {
+    fontSize: '0.8rem',
+    fontWeight: '600',
+    color: '#444',
+  },
+  input: {
+    padding: '10px 14px',
+    borderRadius: '10px',
+    border: '1px solid #e1e4e8',
+    background: '#f8fafc',
+    fontSize: '0.9rem',
+    outline: 'none',
+  },
+  textarea: {
+    padding: '10px 14px',
+    borderRadius: '10px',
+    border: '1px solid #e1e4e8',
+    background: '#f8fafc',
+    fontSize: '0.9rem',
+    outline: 'none',
+    resize: 'vertical',
+  },
+  submitBtn: {
+    marginTop: '10px',
+    padding: '12px',
+    borderRadius: '10px',
+    border: 'none',
+    background: '#FFD15C',
+    color: '#1a1a1a',
+    fontSize: '0.95rem',
+    fontWeight: '700',
+    cursor: 'pointer',
+    boxShadow: '0 4px 12px rgba(255, 209, 92, 0.4)',
+  },
+  ticket: {
+    borderTop: '1px solid #e5e7eb',
+    padding: '14px 0',
+  },
+  ticketHeader: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    gap: '12px',
+    color: '#111827',
+  },
+  status: {
+    background: '#e0f2fe',
+    color: '#075985',
+    borderRadius: '999px',
+    padding: '4px 8px',
+    fontSize: '0.75rem',
+    fontWeight: '700',
+    whiteSpace: 'nowrap',
+  },
+  ticketMeta: {
+    color: '#6b7280',
+    fontSize: '0.84rem',
+    margin: '6px 0',
+  },
+  ticketDescription: {
+    color: '#374151',
+    margin: '8px 0',
+    lineHeight: '1.45',
+  },
+};
